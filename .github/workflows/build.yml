@@ -1,6 +1,4 @@
- name:Build ProCam Dark APK
-
-on:
+  on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
@@ -10,26 +8,24 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Загрузка файлов
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Установка Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Установка Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Подготовка www и адаптация сохранения файлов
+      - name: Prepare www
         run: |
           mkdir -p www
           cp index.html www/index.html
-          
-          # Добавляем перехватчик скачивания для Android APK прямо в конец твоего HTML
           cat << 'EOF' >> www/index.html
           <script>
           (function() {
@@ -66,20 +62,17 @@ jobs:
           </script>
           EOF
 
-      - name: Сборка Capacitor и добавление прав камеры
+      - name: Build Capacitor
         run: |
           npm init -y
           npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem
           npx cap init "ProCam Dark" "com.procam.dark" --web-dir=www
           npx cap add android
-          
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" \/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" \/>\n    <uses-feature android:name="android.hardware.camera" \/>\n    <application/' $MANIFEST
-          
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
           cat << 'EOF' > $MAIN_ACT
           package com.procam.dark;
-
           import android.Manifest;
           import android.content.pm.PackageManager;
           import android.os.Bundle;
@@ -88,7 +81,6 @@ jobs:
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
-
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -110,16 +102,15 @@ jobs:
               }
           }
           EOF
-
           npx cap copy android
 
-      - name: Компиляция APK
+      - name: Compile APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Загрузка готового APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ProCam-Dark-APK
