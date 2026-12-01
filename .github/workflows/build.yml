@@ -14,13 +14,13 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Prepare www
         run: |
@@ -31,26 +31,12 @@ jobs:
           (function() {
             const origClick = HTMLAnchorElement.prototype.click;
             HTMLAnchorElement.prototype.click = function() {
-              if (this.href && this.href.startsWith('blob:') && this.download && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) {
+              if (this.href && this.href.startsWith('blob:') && this.download && window.AndroidDownloader) {
                 const filename = this.download;
                 fetch(this.href).then(r => r.blob()).then(blob => {
                   const reader = new FileReader();
-                  reader.onloadend = async () => {
-                    const base64Data = reader.result.split(',')[1];
-                    try {
-                      await window.Capacitor.Plugins.Filesystem.writeFile({
-                        path: 'ProCam/' + filename,
-                        data: base64Data,
-                        directory: 'DOCUMENTS',
-                        recursive: true
-                      });
-                      const banner = document.getElementById('status-banner');
-                      if (banner) {
-                        banner.textContent = 'Сохранено: Documents/ProCam/' + filename;
-                        banner.style.display = 'block';
-                        setTimeout(() => { banner.style.display = 'none'; }, 2000);
-                      }
-                    } catch (e) { console.error(e); }
+                  reader.onloadend = () => {
+                    window.AndroidDownloader.saveBase64(reader.result, filename);
                   };
                   reader.readAsDataURL(blob);
                 });
@@ -65,7 +51,7 @@ jobs:
       - name: Build Capacitor
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "ProCam Dark" "com.procam.dark" --web-dir=www
           npx cap add android
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -74,13 +60,25 @@ jobs:
           cat << 'EOF' > $MAIN_ACT
           package com.procam.dark;
           import android.Manifest;
+          import android.content.ContentValues;
           import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
+          import android.widget.Toast;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -93,6 +91,37 @@ jobs:
                           Manifest.permission.WRITE_EXTERNAL_STORAGE
                       }, 100);
                   }
+                  this.bridge.getWebView().addJavascriptInterface(new Object() {
+                      @JavascriptInterface
+                      public void saveBase64(String dataUrl, String filename) {
+                          try {
+                              String base64 = dataUrl.substring(dataUrl.indexOf(",") + 1);
+                              byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                              String mime = filename.endsWith(".mp4") ? "video/mp4" : (filename.endsWith(".webm") ? "video/webm" : "image/jpeg");
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                  ContentValues values = new ContentValues();
+                                  values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                                  values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                                  values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ProCam");
+                                  Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                                  if (uri != null) {
+                                      try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                                          out.write(bytes);
+                                      }
+                                  }
+                              } else {
+                                  File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ProCam");
+                                  if (!dir.exists()) dir.mkdirs();
+                                  try (FileOutputStream fos = new FileOutputStream(new File(dir, filename))) {
+                                      fos.write(bytes);
+                                  }
+                              }
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Сохранено в Загрузки/ProCam", Toast.LENGTH_SHORT).show());
+                          } catch (Exception e) {
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                          }
+                      }
+                  }, "AndroidDownloader");
                   this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
                       @Override
                       public void onPermissionRequest(final PermissionRequest request) {
