@@ -1,4 +1,4 @@
- name: Build ProCam Dark APK
+ name:Build ProCam Dark APK
 
 on:
   workflow_dispatch:
